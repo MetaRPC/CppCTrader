@@ -47,9 +47,13 @@ Set `-DMETARPC_USE_PKG_CONFIG=ON` to use `pkg-config` only.
 ## It costs money while connected
 
 > **An open connection is billed until you call `disconnect`.** The first hour is the minimum. Closing your program does not stop it.
-> `DisconnectAtEnd` disconnects at the end of a block, also after an error. All examples use it.
+> `DisconnectAtEnd` disconnects everything at the end of a block, also after an error. Make it before `connect`. All examples use it.
 >
-> Connecting again does **not** close the earlier connection. `account.connectionIds()` lists the open ones, and `account.disconnect(id)` closes one.
+> Connecting again does **not** close the earlier connection. `account.connectionIds()` lists the ones that may be open, `account.disconnect(id)` closes one, and `account.disconnectAll()` closes all and returns the ids that failed.
+
+> **Ctrl+C:** C++ ends the program at once and runs no destructor, so the connection stays open and billed, and a position may stay open.
+> [stop_on_signal.hpp](examples/stop_on_signal.hpp) turns Ctrl+C into a cancelled token. The examples use it: before the buy they stop, after the buy they try once to close,
+> they always disconnect, and they print a warning when a position or a connection may still be open.
 
 ## Quick start
 
@@ -79,8 +83,10 @@ int main() {
             return 1;
         }
 
+        DisconnectAtEnd disconnect(account, [](const std::vector<std::string>& ids) {
+            for (const auto& id : ids) std::cerr << "still connected: " << id << "\n";
+        });
         account.connect(chosen);
-        DisconnectAtEnd disconnect(account, [](const std::exception& e) { std::cerr << "still connected: " << e.what() << "\n"; });
         CTraderService service(account);
         if (const auto balance = service.balance()) std::cout << balance->str() << "\n";
         return 0;
@@ -103,7 +109,7 @@ Set the environment variable `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` to a PEM file, o
 | [quickstart.cpp](examples/quickstart.cpp) | reads the account and one price |
 | [streaming.cpp](examples/streaming.cpp) | prints live prices for 30 seconds |
 | [low_level.cpp](examples/low_level.cpp) | raw requests and replies |
-| [trading.cpp](examples/trading.cpp) | opens, protects and closes a small position, demo accounts only |
+| [trading.cpp](examples/trading.cpp) | opens, protects and closes a small position, demo accounts only. It does nothing when you already have a EURUSD position |
 
 The build makes one program of each, for example `./build/quickstart`. They read `MRPC_API_KEY` and
 `CTRADER_ACCESS_TOKEN`. Without it they use your browser, if libcurl was found during the build.
@@ -127,7 +133,9 @@ They show your accounts, let you choose a demo account, refuse live ones, and al
 - **`COMPLETED` means "processing finished", not "fully filled".** Read the real size from the position.
 - `EXECUTION_UNKNOWN` is neither success nor failure. Ask with `resolveOutcome`, then check your positions.
 - **An order the broker refuses is not an error.** The command has the state `REJECTED` and an `error_code`. Always read the state.
-- **One operation stays on one connection**, also when another thread connects another account meanwhile.
+- **One operation stays on one connection and one account**, also when another thread connects another account meanwhile, or uses the same id for another account.
+- **On some accounts an order changes a position that was there before.** `MarketResult` then says `existedBefore`, and `filled` are the units of your order. `close(id)` closes all of the position.
+- **Cancelling is never swallowed.** After the order was sent it ends in `TradeOutcomeUnknown` (`MarketStopped`, `CloseAllStopped`, `WaitStopped`), which holds what is known.
 - cTrader does not accept a stop loss or take profit on a market order. Open the position, then call `protect`.
 - A refresh token you pass to `authenticateWithTokens` is used up. Pass the access token only, or keep `grantId()` and call `connect(accountId, grantId)`.
 - Without a key the SDK uses `TRIAL`: about 15 minutes, 3 connections per sign-in, connection ids chosen by the service. Never trade unattended with it. `account.isTrial()` tells you.
