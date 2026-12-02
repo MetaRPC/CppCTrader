@@ -11,11 +11,14 @@
 
 #include <metarpc/ctrader.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "stop_on_signal.hpp"
@@ -69,6 +72,12 @@ inline void warnAboutConnections(const std::vector<std::string>& ids) {
     for (const std::string& id : ids) std::cerr << "WARNING: connection " << id << " could not be closed. It may still be open and billed. Call disconnect with this id.\n";
 }
 
+/// True while a position has to be closed first: then Disconnect waits a little when the window is closed.
+inline std::atomic<bool>& closeComesFirst() {
+    static std::atomic<bool> one{false};
+    return one;
+}
+
 /// The main() of every example. `stop` is cancelled on Ctrl+C.
 inline int runSignedIn(void (*example)(sdk::CTraderAccount&, const sdk::CancellationToken& stop)) {
     bool stopped = false;
@@ -82,6 +91,17 @@ inline int runSignedIn(void (*example)(sdk::CTraderAccount&, const sdk::Cancella
         const StopOnSignal stop;  // from here on Ctrl+C does not end the program at once
         // Runs at the end of this block, also after an error or Ctrl+C. Made before connect(), so a connect() without an answer is covered too.
         const sdk::DisconnectAtEnd disconnect(account, warnAboutConnections);
+        const AtWindowClose closed(
+            [&account] {
+                std::cerr << "The window was closed. Windows ends this program in about 5 seconds.\n";
+                for (const std::string& id : account.connectionIds()) std::cerr << "WARNING: connection " << id << " may stay open and billed. Call disconnect with this id.\n";
+                std::cerr.flush();
+            },
+            [&account] {
+                for (int i = 0; i < 100 && closeComesFirst(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));  // the close must arrive first
+                static_cast<void>(account.disconnectAll());                   // the warning is printed already
+            });
         account.connect(chosen);
         stop.throwIfStopped();
         try {

@@ -2,6 +2,14 @@
 
 The middle layer: decimals, symbol names, and waiting for the result of a trade.
 
+The code on this page needs:
+
+```cpp
+#include <metarpc/ctrader.hpp>
+#include <iostream>
+using namespace metarpc::ctrader;
+```
+
 ```cpp
 CTraderService service(account);
 auto balance = service.balance();
