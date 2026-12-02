@@ -122,4 +122,9 @@ if (CPPCTRADER_BUILD_TESTS)
     endif()
     add_test(NAME ctrader COMMAND test_ctrader)
     set_tests_properties(ctrader PROPERTIES TIMEOUT 900)
+
+    add_executable(test_globals tests/test_globals.cpp)  # what happens at the end of a program needs a program of its own
+    target_link_libraries(test_globals PRIVATE metarpc_cppctrader)
+    add_test(NAME globals COMMAND test_globals)
+    set_tests_properties(globals PROPERTIES TIMEOUT 120)
 endif()
