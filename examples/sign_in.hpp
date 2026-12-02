@@ -1,0 +1,89 @@
+#pragma once
+// Shared by the examples: signs in, lets you choose a DEMO account, connects it, runs one example, and always disconnects at the end.
+// An open connection costs money until it is disconnected.
+//
+// Settings come from environment variables:
+//   MRPC_API_KEY              your key from https://mrpc.pro/my (without it the key TRIAL is used)
+//   CTRADER_ACCESS_TOKEN      your Spotware access token; without it your browser is used (needs libcurl)
+//                             (a refresh token is not used here: passing one would use it up)
+//   CTRADER_ACCOUNT_NUMBER    the demo account to use; without it you are asked
+//   CTRADER_GRPC_SERVER       another endpoint, for tests only
+
+#include <metarpc/ctrader.hpp>
+
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#ifdef METARPC_EXAMPLES_HAVE_CURL
+#include "curl_http.hpp"
+#endif
+
+namespace examples {
+
+namespace sdk = metarpc::ctrader;
+
+inline std::string setting(const char* name) {
+    const char* value = std::getenv(name);
+    return value ? value : "";
+}
+
+inline void signIn(sdk::CTraderAccount& account) {
+    const std::string access = setting("CTRADER_ACCESS_TOKEN");
+    if (!access.empty()) {
+        account.authenticateWithTokens(access);
+        return;
+    }
+#ifdef METARPC_EXAMPLES_HAVE_CURL
+    const sdk::CTraderSignIn started = account.beginBrowserSignIn(curlHttp);
+    std::cout << "Open this address in your own browser and allow access:\n" << started.authorizeUrl << std::endl;
+    account.completeBrowserSignIn(started, curlHttp);
+#else
+    throw std::runtime_error("Set CTRADER_ACCESS_TOKEN, or build the examples with libcurl to sign in through your browser.");
+#endif
+}
+
+/// Shows the accounts and returns the demo account you choose.
+inline sdk::api::ProviderAccount choose(const std::vector<sdk::api::ProviderAccount>& accounts) {
+    if (accounts.empty()) throw std::runtime_error("This sign-in has no accounts.");
+    for (const auto& a : accounts) std::cout << a.account_number() << "  " << a.name() << "  " << a.currency() << (a.live() ? "  LIVE" : "  demo") << "\n";
+    std::string wanted = setting("CTRADER_ACCOUNT_NUMBER");
+    if (wanted.empty()) {
+        std::cout << "Number of the demo account to use: " << std::flush;
+        std::getline(std::cin, wanted);
+    }
+    for (const auto& a : accounts) {
+        if (a.account_number() != wanted) continue;
+        if (a.live()) throw std::runtime_error("That is a live account. The examples use demo accounts only.");
+        return a;
+    }
+    throw std::runtime_error("That is not one of the accounts above.");
+}
+
+/// The main() of every example.
+inline int runSignedIn(void (*example)(sdk::CTraderAccount&)) {
+    try {
+        sdk::Options options;
+        options.grpcServer = setting("CTRADER_GRPC_SERVER");
+        sdk::CTraderAccount account(options);
+        signIn(account);
+        account.connect(std::string(choose(account.accounts()).account_id()));
+        // Runs at the end of this block, also after an error.
+        const sdk::DisconnectAtEnd disconnect(account, [&account](const std::exception& error) {
+            std::cerr << "Could not disconnect: " << error.what() << "\nThe connection " << account.id() << " may still be open and billed. Call disconnect with this id.\n";
+        });
+        example(account);
+        return 0;
+    } catch (const sdk::ApiException& error) {
+        std::cerr << error.code() << ": " << error.message() << "\n";
+        if (!error.clientRequestId().empty()) std::cerr << "request id " << error.clientRequestId() << "\n";
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << "\n";
+    }
+    return 1;
+}
+
+}  // namespace examples
